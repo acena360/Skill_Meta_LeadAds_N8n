@@ -1,0 +1,142 @@
+{
+  "name": "Meta Lead Ads → N8n (PULL)",
+  "nodes": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef0123456789",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e5f6a7b8-c9d0-1234-ef01-234567890123",
+      "name": "Buscar Leads do Form",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [220, 0],
+      "parameters": {
+        "url": "https://graph.facebook.com/v25.0/{FORM_ID}/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "id,created_time,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,field_data,is_organic,platform,partner_name,custom_disclaimer_responses"
+            },
+            {
+              "name": "filtering",
+              "value": "={{ JSON.stringify([{ field: \"time_created\", operator: \"GREATER_THAN\", value: $workflow.staticData.global.lastRunTime || Math.floor((Date.now() - 24*60*60*1000)/1000) }]) }}"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "{CREDENTIAL_ID}",
+          "name": "Meta Leads - PageAccessToken"
+        }
+      }
+    },
+    {
+      "id": "f6a7b8c9-d0e1-2345-f012-345678901234",
+      "name": "Split Leads",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [440, 0],
+      "parameters": {
+        "fieldToSplitOut": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "a7b8c9d0-e1f2-3456-0123-456789012345",
+      "name": "Transformar Dados do Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0],
+      "parameters": {
+        "jsCode": "const lead = $input.item.json;\n\n// Converte field_data [{name, values}] em {nome_campo: [valor]}\nconst data = {};\nconst fieldData = lead.field_data || lead.fieldData || [];\nfor (const field of fieldData) {\n  data[field.name] = field.values;\n}\n\n// Monta array no formato canonico [{leadgenId, formId, data, ...}].\nconst payload = [{\n  leadgenId:    lead.id || lead.leadgenId || lead.leadgen_id || '',\n  formId:       lead.form_id || lead.formId || '',\n  dateCreated:  lead.created_time || lead.dateCreated || new Date().toISOString(),\n  adId:         lead.ad_id || lead.adId || '',\n  data:         data,\n  isOrganic:    lead.is_organic || lead.isOrganic || false,\n  adName:       lead.ad_name || lead.adName || '',\n  adsetId:      lead.adgroup_id || lead.adsetId || lead.adset_id || '',\n  adsetName:    lead.adset_name || lead.adsetName || '',\n  campaignId:   lead.campaign_id || lead.campaignId || '',\n  campaignName: lead.campaign_name || lead.campaignName || '',\n  customDisclaimerResponses: lead.custom_disclaimer_responses || lead.customDisclaimerResponses || {},\n  homeListing:  lead.home_listing || lead.homeListing || {},\n  partnerName:  lead.partner_name || lead.partnerName || '',\n  platform:     lead.platform || '',\n  retailerItemId: lead.retailer_item_id || lead.retailerItemId || '',\n  vehicle:      lead.vehicle || {}\n}];\n\nreturn [{ json: { payload: payload } }];"
+      }
+    },
+    {
+      "id": "c9d0e1f2-a3b4-5678-2345-678901234567",
+      "name": "Atualizar LastRunTime",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 0],
+      "parameters": {
+        "jsCode": "// Persiste o created_time mais recente para filtrar a proxima execucao.\nconst staticData = $getWorkflowStaticData('global');\nconst items = $input.all();\nlet maxTime = staticData.lastRunTime || 0;\n\nfor (const item of items) {\n  const payload = item.json.payload || [];\n  for (const lead of payload) {\n    if (lead.dateCreated) {\n      const t = Math.floor(new Date(lead.dateCreated).getTime() / 1000);\n      if (t > maxTime) maxTime = t;\n    }\n  }\n}\n\nstaticData.lastRunTime = maxTime;\nreturn items;"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Buscar Leads do Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Leads do Form": {
+      "main": [
+        [
+          {
+            "node": "Split Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Leads": {
+      "main": [
+        [
+          {
+            "node": "Transformar Dados do Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transformar Dados do Lead": {
+      "main": [
+        [
+          {
+            "node": "Atualizar LastRunTime",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {}
+}
